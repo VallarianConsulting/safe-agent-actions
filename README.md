@@ -22,8 +22,12 @@ in-memory double, so the whole suite runs with `node --test` on a clean clone.
 - **approval** — a claim, not a flag. Read what you expect, then write only if it is still
   what you expected. The loser is told who won instead of being left believing they approved
   something.
-- **undo** — takes back exactly what *this job* recorded, and only if each object still
-  looks the way the job left it. All-or-nothing: half a job taken back is worse than none.
+- **undo** — only a job that is finished can be undone: taking back half of a job that is
+  still working is not an undo. It takes back exactly what *this job* recorded, and only if
+  each object still looks the way the job left it. A delete is undone by putting the row back,
+  which is the one case where "still as it was left" means "still absent" - if the id was
+  reused by someone else, undo refuses instead of overwriting their work. All-or-nothing:
+  half a job taken back is worse than none.
 - **redactor** — key names and value shapes. A snapshot that undo needs is not redacted:
   undo needs the exact values, which is why the display copy and the snapshot are different
   paths.
@@ -44,24 +48,61 @@ Nothing to install. Node 18 or newer.
 
 ## Example (real output of `node examples/demo.mjs`)
 
-path intake -> triage -> reported -> failed -> quoted -> awaiting_approval -> fixing -> verifying -> done -> undone -> denied
-approval alice: {"ok":true,"job":{"id":"job-7","state":"quoted","version":4,"changed_at":2,"approved_by":"alice","approved_at":3}}
-approval bob: {"ok":false,"reason":"already claimed","lostTo":"alice"}
-key use, same job: {"ok":true,"key":{"id":"key-1","job":"job-7","scope":"write","issued_at":6,"expires_at":1806,"expired":false}}
-key use, other job: {"ok":false,"reason":"key belongs to job-7, not job-8"}
-undo: {"ok":false,"refused":[{"kind":"update","objectId":"page-3","reason":"object page-3 no longer looks as this job left it"}],"reverted":[]}
-undo, again: {"ok":true,"reverted":[{"kind":"update","objectId":"page-3"}],"refused":[]}
-expired keys swept: 1
+```
+A job, from start to finish. Nothing here is real data.
 
-what a reader sees:
-what a reader sees: {"job":"job-7","settings":{"header":"Authorization: Bearer [redacted]","label":"shop"}}
+1. The legal moves, read as a table rather than one journey:
+   intake -> triage
+   triage -> reported, quoted, failed
+   quoted -> awaiting_approval, failed
+   awaiting_approval -> fixing, denied, failed
+   fixing -> verifying, failed
+   verifying -> done, failed
+   done -> undone, failed
+   undone -> awaiting_approval
+   reported -> no exit (terminal)
+   failed -> no exit (terminal)
+   denied -> no exit (terminal)
 
-audit:
-3 approval job-7 ok
-4 approval job-7 refused already claimed
-6 key_issue job-7 ok
-null key_use job-8 refused key belongs to job-7, not job-8
-3600 key_expire job-7 ok expired key key-1
+2. Intake, triage, quote.
+
+3. Two people approve the same job at the same moment. The claim is read-then-write, so only one wins.
+   alice wins: true
+   bob is refused and told who won: already claimed (lost to alice)
+
+4. A key for this job only. It works for job-7, and is refused for another job.
+   same job, write scope: true
+   another job: key belongs to job-7, not job-8
+   read-only key asked to write: key scope is write, not read
+
+5. The job writes, and records exactly what it changed.
+
+6. A job that is still working cannot be undone. Half a job taken back is not an undo.
+   job-9 is mid-write: only a job that is done can be undone (this one is fixing)
+
+7. Job-7 is finished, so it can be undone - but the page is not as the job left it.
+   someone else changed it in between, so nothing is applied:
+   object page-3 no longer looks as this job left it
+
+8. Put the page back exactly as job-7 left it, and the same undo now applies.
+   applied: update page-3, delete note-4
+   page-3 is back to price 12, and note-4 is put back because the job deleted it
+
+9. An expired key is refused, and the sweeper takes exactly the expired one.
+   at 31 minutes: key expired
+   swept: 1
+
+10. what a reader sees: the credential is cut, the rest of the line is kept.
+   {"job":"job-7","settings":{"header":"Authorization: Bearer [redacted]","label":"shop"}}
+
+11. The trail, including what did not happen:
+   t=20 alice approval job=job-7 ok
+   t=21 bob approval job=job-7 refused (already claimed, lost to alice)
+   t=23 system key_issue job=job-7 ok
+   t=24 system key_use job=job-8 refused (key belongs to job-7, not job-8)
+   t=25 system key_use job=job-7 refused (key scope is write, not read)
+   t=1882 system key_use job=job-7 refused (key expired)
+   t=1882 system key_expire job=job-7 ok (expired key key-1)
 ```
 
 ## The write this models
@@ -85,14 +126,14 @@ UPDATE jobs
 ## Test results
 
 ```
-29 passed, 0 failed
+34 passed, 0 failed
 ```
 
 Covered, with a control that proves each guard can fail: an illegal transition is refused and
 nothing is written; a write that states a state it did not see is refused while the same write
 without the guard lands; two concurrent approvals of one job and only one wins; a re-fix after
 an undo needs a new approval; undo refuses an object someone else changed and applies nothing;
-undo is refused outside the window and allowed inside it; a change the job did not record is
+undo is refused for a job that is still fixing and allowed for one that is done; undo is refused outside the window and allowed inside it; a delete the job made is put back, and refused if the id was reused; a change the job did not record is
 never touched; redaction catches value shapes and not only key names, and leaves a snapshot
 whole; a key cannot be used for another job, another scope, or after it expires, and the
 sweeper expires exactly the expired ones; refusals appear in the audit, including who won the

@@ -58,3 +58,41 @@ test("a change the job did not record is never touched", () => {
   assert.equal(r.ok, true);
   assert.deepEqual(s.getObject("obj-9"), { id: "obj-9", price: 6 });
 });
+
+test("only a job that is finished can be undone", () => {
+  const s = new InMemoryStore();
+  s.putJob({ id: "job-1", state: "fixing", version: 1 });
+  s.putObject({ id: "obj-1", price: 8, title: "Widget" });   // mid-write, not finished
+  s.recordChange({ jobId: "job-1", kind: "update", objectId: "obj-1", before: { price: 10 }, after: { price: 8 } });
+  const r = undo(s, "job-1", { at: 100, windowHours: 24 });
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /only a job that is done can be undone/);
+  assert.deepEqual(s.getObject("obj-1"), { id: "obj-1", price: 8, title: "Widget" }); // nothing applied
+});
+
+test("control: a job that is done can be undone", () => {
+  const s = setup();   // fixture job is done
+  assert.equal(undo(s, "job-1", { at: 100, windowHours: 24 }).ok, true);
+});
+
+test("a delete the job made is put back", () => {
+  const s = new InMemoryStore();
+  s.putJob({ id: "job-1", state: "done", version: 1 });
+  s.recordChange({ jobId: "job-1", kind: "delete", objectId: "note-4", before: { note: "was here" }, after: null });
+  // the row is gone now, exactly as the job left it
+  const r = undo(s, "job-1", { at: 100, windowHours: 24 });
+  assert.equal(r.ok, true);
+  assert.deepEqual(s.getObject("note-4"), { id: "note-4", note: "was here" });
+  assert.deepEqual(r.reverted, [{ kind: "delete", objectId: "note-4" }]);
+});
+
+test("a delete is refused if that id was reused by someone else", () => {
+  const s = new InMemoryStore();
+  s.putJob({ id: "job-1", state: "done", version: 1 });
+  s.recordChange({ jobId: "job-1", kind: "delete", objectId: "note-4", before: { note: "was here" }, after: null });
+  s.putObject({ id: "note-4", note: "someone else wrote this" });
+  const r = undo(s, "job-1", { at: 100, windowHours: 24 });
+  assert.equal(r.ok, false);
+  assert.match(r.refused[0].reason, /no longer/);
+  assert.equal(s.getObject("note-4").note, "someone else wrote this");
+});
