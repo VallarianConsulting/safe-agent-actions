@@ -73,7 +73,7 @@ A job, from start to finish. Nothing here is real data.
 4. A key for this job only. It works for job-7, and is refused for another job.
    same job, write scope: true
    another job: key belongs to job-7, not job-8
-   read-only key asked to write: key scope is write, not read
+   write key used for a read: key scope is write, not read
 
 5. The job writes, and records exactly what it changed.
 

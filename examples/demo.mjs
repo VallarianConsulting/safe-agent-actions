@@ -28,7 +28,7 @@ console.log("\n4. A key for this job only. It works for job-7, and is refused fo
 const key = issueKey(store, "job-7", { scope: "write", ttlMinutes: 30, at: 23 }, log);
 console.log(`   same job, write scope: ${useKey(store, key.id, { jobId: "job-7", scope: "write", at: 23 }, log).ok}`);
 console.log(`   another job: ${useKey(store, key.id, { jobId: "job-8", scope: "write", at: 24 }, log).reason}`);
-console.log(`   read-only key asked to write: ${useKey(store, key.id, { jobId: "job-7", scope: "read", at: 25 }, log).reason}`);
+console.log(`   write key used for a read: ${useKey(store, key.id, { jobId: "job-7", scope: "read", at: 25 }, log).reason}`);
 
 console.log("\n5. The job writes, and records exactly what it changed.");
 store.recordChange({ jobId: "job-7", kind: "update", objectId: "page-3", before: { price: 12, title: "Sample page" }, after: { price: 9, title: "Sample page" } });
